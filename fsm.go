@@ -2,47 +2,90 @@ package fsm
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sync"
 )
 
-type Guard func(context.Context, *Event) (bool, error)
+type (
+	// Guard is the legacy guard function type. It returns a boolean indicating
+	// whether the transition is permitted, and an optional error for infrastructure
+	// failures (e.g. database errors). Use IGuard for new guards that need to
+	// return user-facing validation errors.
+	Guard func(context.Context, *Event) (bool, error)
 
-type Event struct {
-	Event       string
-	Source      interface{}
-	Destination State
-}
+	// IGuard is the plugin interface for guard logic.
+	// Implement this interface in domain packages and register instances via
+	// EventTransition.GuardInstances. The FSM calls Guard for each registered
+	// instance before executing a transition; a non-nil error cancels the
+	// transition and propagates directly to the caller.
+	//
+	// Methods:
+	//   - Guard: evaluates whether a state transition is permitted for the given object
+	IGuard interface {
+		// Guard evaluates whether a state transition is permitted for the given object.
+		//
+		// Parameters:
+		//   - ctx: context for cancellation and deadline propagation
+		//   - obj: the domain object undergoing the transition
+		//
+		// Returns:
+		//   - error: non-nil if the transition should be canceled
+		Guard(ctx context.Context, obj any) error
+	}
 
-type EventTransition struct {
-	Name   string
-	From   []State
-	To     State
-	Guards []Guard
-	After  func(context.Context, *Event) error
-	Before func(context.Context, *Event) error
-}
+	// Event represents a state machine event being processed during a transition.
+	Event struct {
+		// Event is the name of the event being fired.
+		Event string
+		// Source holds the domain object undergoing the transition.
+		Source any
+		// Destination is the target state the object will transition to.
+		Destination State
+	}
 
-type Events []EventTransition
+	// EventTransition defines a single transition rule in the FSM, specifying
+	// the source states, target state, guards, and lifecycle callbacks.
+	EventTransition struct {
+		// Name is the identifier of the event that triggers this transition.
+		Name string
+		// From lists the source states from which this transition is valid.
+		From []State
+		// To is the destination state reached after a successful transition.
+		To State
+		// Guards holds legacy guard functions evaluated before the transition.
+		Guards []Guard
+		// GuardInstances holds IGuard implementations evaluated before the transition.
+		GuardInstances []IGuard
+		// After is an optional callback invoked after the state has been updated.
+		After func(context.Context, *Event) error
+		// Before is an optional callback invoked before the state is updated.
+		Before func(context.Context, *Event) error
+	}
 
-type fsm struct {
-	column        string
-	transitions   map[eventKey]State
-	initialStates map[State][]string
-	guards        map[string][]Guard
-	callbacks     map[cKey]func(context.Context, *Event) error
-	instanceLocks sync.Map // map[interface{}]*sync.Mutex for per-instance locking
-}
+	// Events is a slice of EventTransition definitions used to configure an FSM.
+	Events []EventTransition
 
-type eventKey struct {
-	event string
-	src   State
-}
+	fsm struct {
+		column         string
+		transitions    map[eventKey]State
+		initialStates  map[State][]string
+		guards         map[string][]Guard
+		guardInstances map[string][]IGuard
+		callbacks      map[cKey]func(context.Context, *Event) error
+		instanceLocks  sync.Map // map[interface{}]*sync.Mutex for per-instance locking.
+	}
 
-type cKey struct {
-	event string
-	cType string
-}
+	eventKey struct {
+		event string
+		src   State
+	}
+
+	cKey struct {
+		event string
+		cType string
+	}
+)
 
 func newFSM(column string, events []EventTransition) *fsm {
 	f := &fsm{
@@ -50,12 +93,17 @@ func newFSM(column string, events []EventTransition) *fsm {
 	}
 	f.transitions = make(map[eventKey]State)
 	f.guards = make(map[string][]Guard)
+	f.guardInstances = make(map[string][]IGuard)
 	f.callbacks = make(map[cKey]func(context.Context, *Event) error)
 	f.initialStates = make(map[State][]string)
 
 	for _, e := range events {
 		if e.Guards != nil {
 			f.guards[e.Name] = e.Guards
+		}
+
+		if e.GuardInstances != nil {
+			f.guardInstances[e.Name] = e.GuardInstances
 		}
 
 		if e.After != nil {
@@ -225,14 +273,22 @@ func (f *fsm) getSourceState(s interface{}) (state reflect.Value, err error) {
 }
 
 func (f *fsm) guardEvent(ctx context.Context, e *Event) (bool, error) {
-	fns, ok := f.guards[e.Event]
-	if ok {
+	if fns, ok := f.guards[e.Event]; ok {
 		for _, fn := range fns {
 			if ok, err := fn(ctx, e); err != nil || !ok {
 				return false, err
 			}
 		}
 	}
+
+	if instances, ok := f.guardInstances[e.Event]; ok {
+		for _, g := range instances {
+			if err := g.Guard(ctx, e.Source); err != nil {
+				return false, fmt.Errorf("failed to guard event %s: %w", e.Event, err)
+			}
+		}
+	}
+
 	return true, nil
 }
 

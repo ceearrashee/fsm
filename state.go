@@ -5,8 +5,19 @@ import (
 	"log"
 )
 
-type State string
+type (
+	// State represents a named FSM state as a string value, compatible with
+	// database scanning and driver interfaces.
+	State string
+)
 
+// Scan implements the sql.Scanner interface to read a state value from a database column.
+//
+// Parameters:
+//   - value: the raw database value, expected to be []uint8 or string
+//
+// Returns:
+//   - error: always nil; panics via log.Fatalf on unexpected types
 func (s *State) Scan(value interface{}) error {
 	var str string
 	switch t := value.(type) {
@@ -21,6 +32,11 @@ func (s *State) Scan(value interface{}) error {
 	return nil
 }
 
+// Value implements the driver.Valuer interface for database serialization.
+//
+// Returns:
+//   - driver.Value: the state as a driver-compatible value
+//   - error: always nil
 func (s *State) Value() (driver.Value, error) {
 	return s, nil
 }

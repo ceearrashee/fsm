@@ -2,6 +2,7 @@ package fsm
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
@@ -309,4 +310,157 @@ func TestReleaseInstance(t *testing.T) {
 	if instance.State != State("finished") {
 		t.Errorf("expected state 'finished', got '%s'", instance.State)
 	}
+}
+
+// allowGuard is an IGuard that always allows transitions.
+type allowGuard struct{}
+
+// errGuardRejected is a sentinel error returned by test IGuard implementations.
+var errGuardRejected = errors.New("guard rejected transition")
+
+func (allowGuard) Guard(_ context.Context, _ any) error { return nil }
+
+// denyGuard is an IGuard that always rejects transitions with errGuardRejected.
+type denyGuard struct{}
+
+func (denyGuard) Guard(_ context.Context, _ any) error { return errGuardRejected }
+
+// captureGuard records whether Guard was called and with which object.
+type captureGuard struct {
+	called bool
+	obj    any
+}
+
+func (g *captureGuard) Guard(_ context.Context, obj any) error {
+	g.called = true
+	g.obj = obj
+	return nil
+}
+
+func TestIGuard_AllowsTransition(t *testing.T) {
+	ts := &TestStruct{State: State("started")}
+
+	f := NewFSM()
+	if err := f.Register(reflect.TypeOf((*TestStruct)(nil)), "State", Events{{
+		Name:           "make",
+		From:           []State{"started"},
+		To:             State("finished"),
+		GuardInstances: []IGuard{allowGuard{}},
+	}}); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	if err := f.Fire(context.Background(), ts, "make"); err != nil {
+		t.Errorf("Fire() unexpected error = %v", err)
+	}
+
+	if ts.State != State("finished") {
+		t.Errorf("expected state 'finished', got %q", ts.State)
+	}
+}
+
+func TestIGuard_BlocksTransitionWithError(t *testing.T) {
+	ts := &TestStruct{State: State("started")}
+
+	f := NewFSM()
+	if err := f.Register(reflect.TypeOf((*TestStruct)(nil)), "State", Events{{
+		Name:           "make",
+		From:           []State{"started"},
+		To:             State("finished"),
+		GuardInstances: []IGuard{denyGuard{}},
+	}}); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	err := f.Fire(context.Background(), ts, "make")
+	if err == nil {
+		t.Fatal("Fire() expected an error, got nil")
+	}
+
+	if !errors.Is(err, errGuardRejected) {
+		t.Errorf("expected errGuardRejected, got %v", err)
+	}
+
+	// State must not have changed.
+	if ts.State != State("started") {
+		t.Errorf("state should remain 'started', got %q", ts.State)
+	}
+}
+
+func TestIGuard_ReceivesSourceObject(t *testing.T) {
+	ts := &TestStruct{State: State("started")}
+	cg := &captureGuard{}
+
+	f := NewFSM()
+	if err := f.Register(reflect.TypeOf((*TestStruct)(nil)), "State", Events{{
+		Name:           "make",
+		From:           []State{"started"},
+		To:             State("finished"),
+		GuardInstances: []IGuard{cg},
+	}}); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	if err := f.Fire(context.Background(), ts, "make"); err != nil {
+		t.Fatalf("Fire() unexpected error = %v", err)
+	}
+
+	if !cg.called {
+		t.Error("expected Guard to be called")
+	}
+
+	if cg.obj != ts {
+		t.Errorf("Guard received wrong object: got %v, want %v", cg.obj, ts)
+	}
+}
+
+func TestIGuard_RunsAfterLegacyGuards(t *testing.T) {
+	// If the legacy Guard func rejects, the IGuard must not be called.
+	cg := &captureGuard{}
+
+	ts := &TestStruct{State: State("started")}
+
+	f := NewFSM()
+	if err := f.Register(reflect.TypeOf((*TestStruct)(nil)), "State", Events{{
+		Name:           "make",
+		From:           []State{"started"},
+		To:             State("finished"),
+		Guards:         []Guard{IsTestStructInvalid},
+		GuardInstances: []IGuard{cg},
+	}}); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+
+	_ = f.Fire(context.Background(), ts, "make")
+
+	if cg.called {
+		t.Error("IGuard must not run when a legacy Guard already rejects")
+	}
+}
+
+func TestChain_AllGuardsPass(t *testing.T) {
+	chain := &Chain{Guards: []IGuard{allowGuard{}, allowGuard{}}}
+
+	if err := chain.Guard(context.Background(), struct{}{}); err != nil {
+		t.Errorf("Chain.Guard() unexpected error = %v", err)
+	}
+}
+
+func TestChain_StopsAtFirstError(t *testing.T) {
+	second := &captureGuard{}
+	chain := &Chain{Guards: []IGuard{denyGuard{}, second}}
+
+	err := chain.Guard(context.Background(), struct{}{})
+	if !errors.Is(err, errGuardRejected) {
+		t.Errorf("expected errGuardRejected, got %v", err)
+	}
+
+	if second.called {
+		t.Error("second guard must not be called after first rejects")
+	}
+}
+
+func TestChain_ImplementsIGuard(t *testing.T) {
+	// Chain must itself satisfy IGuard so it can be nested.
+	var _ IGuard = &Chain{}
 }
