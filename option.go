@@ -3,7 +3,7 @@ package fsm
 type (
 	// Options holds configuration flags that modify FSM query behavior.
 	Options struct {
-		// SkipGuards disables guard evaluation during MayFire and GetPermittedEvents checks.
+		// SkipGuards disables guard evaluation during MayFire, GetPermittedEvents, and GetPermittedStates checks.
 		SkipGuards bool
 	}
 

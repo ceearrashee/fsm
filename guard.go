@@ -19,7 +19,7 @@ type (
 //
 // Parameters:
 //   - ctx: context passed to each guard.
-//   - obj: the domain object being transitioned (typically *Event or similar).
+//   - obj: the domain object undergoing the state transition.
 //
 // Returns:
 //   - error: the first validation error from any guard, or nil if all pass.

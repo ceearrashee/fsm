@@ -110,12 +110,14 @@ func (f *FSM) GetPermittedEvents(ctx context.Context, s interface{}, options ...
 }
 
 // GetPermittedStates returns all destination states reachable from the
-// object's current state, without evaluating guards.
+// object's current state. Unlike GetPermittedEvents, guards are never evaluated;
+// all structurally valid transitions are returned regardless of guard conditions.
+// The options parameter is accepted for API consistency but has no effect here.
 //
 // Parameters:
 //   - ctx: context for cancellation and deadline propagation
 //   - s: pointer to the domain object to inspect
-//   - options: optional modifiers, e.g. SkipGuard to bypass guard evaluation
+//   - options: accepted for API consistency; guards are not evaluated and SkipGuard has no effect
 //
 // Returns:
 //   - []State: all states reachable via valid transitions from the current state

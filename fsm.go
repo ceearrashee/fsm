@@ -273,6 +273,10 @@ func (f *fsm) getSourceState(s interface{}) (state reflect.Value, err error) {
 }
 
 func (f *fsm) guardEvent(ctx context.Context, e *Event) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, fmt.Errorf("context error: %w", err)
+	}
+
 	if fns, ok := f.guards[e.Event]; ok {
 		for _, fn := range fns {
 			if ok, err := fn(ctx, e); err != nil || !ok {

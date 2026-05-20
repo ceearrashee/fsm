@@ -35,8 +35,12 @@ func (s *State) Scan(value interface{}) error {
 // Value implements the driver.Valuer interface for database serialization.
 //
 // Returns:
-//   - driver.Value: the state as a driver-compatible value
+//   - driver.Value: the state as a string, or nil if the receiver is nil
 //   - error: always nil
 func (s *State) Value() (driver.Value, error) {
-	return s, nil
+	if s == nil {
+		return nil, nil //nolint:nilnil
+	}
+
+	return string(*s), nil
 }
