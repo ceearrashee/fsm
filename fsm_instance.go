@@ -44,6 +44,7 @@ func (f *FSM) Register(tag reflect.Type, column string, events []EventTransition
 //   - ctx: context for cancellation and deadline propagation
 //   - s: pointer to the domain object to transition
 //   - event: the name of the event to fire
+//   - options: optional modifiers, e.g. SkipGuard to bypass guard evaluation; callbacks still run
 //
 // Returns:
 //   - error: if the transition fails
@@ -53,13 +54,13 @@ func (f *FSM) Register(tag reflect.Type, column string, events []EventTransition
 //   - UnknownEventError if the event does not exist for the current state
 //   - InvalidTransitionError if a guard prevents the transition
 //   - ctx.Err() if the context is canceled or expired
-func (f *FSM) Fire(ctx context.Context, s interface{}, event string) error {
+func (f *FSM) Fire(ctx context.Context, s interface{}, event string, options ...Option) error {
 	machine, ok := f.machines[reflect.TypeOf(s)]
 	if !ok {
 		return InternalError{}
 	}
 
-	return machine.Fire(ctx, s, event)
+	return machine.Fire(ctx, s, event, options...)
 }
 
 // MayFire reports whether a named event can be fired for the given object

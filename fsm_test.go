@@ -70,6 +70,64 @@ func TestInvalidTransition(t *testing.T) {
 	}
 }
 
+func TestFireSkipGuard(t *testing.T) {
+	tests := []struct {
+		name          string
+		options       []Option
+		event         string
+		wantState     State
+		wantCallbacks int
+		wantErr       bool
+	}{
+		{name: "guards run without options", event: "make", wantState: "started", wantErr: true},
+		{name: "guards run with SkipGuard(false)", options: []Option{SkipGuard(false)}, event: "make", wantState: "started", wantErr: true},
+		{name: "SkipGuard(true) fires past the guards and runs the callbacks", options: []Option{SkipGuard(true)}, event: "make", wantState: "finished", wantCallbacks: 2},
+		{name: "SkipGuard(true) still refuses an event the state does not have", options: []Option{SkipGuard(true)}, event: "undo", wantState: "started", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			testStruct := &TestStruct{State: State("started")}
+			callbacks := 0
+			callback := func(context.Context, *Event) error {
+				callbacks++
+				return nil
+			}
+
+			fsm := NewFSM()
+
+			if err := fsm.Register(reflect.TypeOf((*TestStruct)(nil)), "State", Events{
+				{
+					Name:           "make",
+					From:           []State{"started"},
+					To:             State("finished"),
+					Guards:         []Guard{IsTestStructInvalid},
+					GuardInstances: []IGuard{denyGuard{}},
+					Before:         callback,
+					After:          callback,
+				},
+				{Name: "undo", From: []State{"finished"}, To: State("started")},
+			}); err != nil {
+				t.Fatalf("fsm.Register() error = %v", err)
+			}
+
+			err := fsm.Fire(context.Background(), testStruct, tt.event, tt.options...)
+
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Fire() error = %v, wantErr %v", err, tt.wantErr)
+			}
+
+			if testStruct.State != tt.wantState {
+				t.Errorf("state = %q, want %q", testStruct.State, tt.wantState)
+			}
+
+			if callbacks != tt.wantCallbacks {
+				t.Errorf("callbacks run = %d, want %d", callbacks, tt.wantCallbacks)
+			}
+		})
+	}
+}
+
 func TestInvalidEvent(t *testing.T) {
 	testStruct := &TestStruct{
 		State: State("started"),
