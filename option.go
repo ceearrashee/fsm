@@ -1,18 +1,18 @@
 package fsm
 
 type (
-	// Options holds configuration flags that modify FSM query behavior.
+	// Options holds configuration flags that modify how the FSM fires and queries events.
 	Options struct {
-		// SkipGuards disables guard evaluation during MayFire, GetPermittedEvents, and GetPermittedStates checks.
+		// SkipGuards disables guard evaluation during Fire, MayFire, GetPermittedEvents, and GetPermittedStates.
 		SkipGuards bool
 	}
 
-	// Option is a functional option for configuring FSM query behavior.
+	// Option is a functional option for configuring how the FSM fires and queries events.
 	Option func(*Options)
 )
 
 // SkipGuard returns an Option that controls whether guards are skipped
-// during MayFire and permission checks.
+// during Fire, MayFire and permission checks.
 //
 // Parameters:
 //   - value: true to skip guard evaluation, false to enforce it

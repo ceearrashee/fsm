@@ -132,9 +132,15 @@ func (f *fsm) getOrCreateInstanceLock(s interface{}) *sync.Mutex {
 	return mu.(*sync.Mutex)
 }
 
-func (f *fsm) Fire(ctx context.Context, s interface{}, event string) error {
+func (f *fsm) Fire(ctx context.Context, s interface{}, event string, options ...Option) error {
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+
+	// Setup options.
+	args := &Options{}
+	for _, option := range options {
+		option(args)
 	}
 
 	state, err := f.getSourceState(s)
@@ -149,13 +155,15 @@ func (f *fsm) Fire(ctx context.Context, s interface{}, event string) error {
 
 	e := &Event{Event: event, Source: s, Destination: destination}
 
-	ok, err = f.guardEvent(ctx, e)
-	if err != nil {
-		return err
-	}
+	if !args.SkipGuards {
+		ok, err = f.guardEvent(ctx, e)
+		if err != nil {
+			return err
+		}
 
-	if !ok {
-		return InvalidTransitionError{event, state.String()}
+		if !ok {
+			return InvalidTransitionError{event, state.String()}
+		}
 	}
 
 	// Lock this specific instance to allow concurrent transitions on different instances
